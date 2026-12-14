@@ -9,6 +9,10 @@ import 'package:aurora_campo/dados/modelos/dia.dart';
 import 'package:aurora_campo/dados/modelos/evento.dart';
 import 'package:aurora_campo/dados/modelos/foto.dart';
 import 'package:aurora_campo/dados/camera.dart';
+import 'package:aurora_campo/impressao/impressora.dart';
+import 'package:aurora_campo/dados/modelos/debito.dart';
+
+import 'dart:typed_data';
 
 /// Quarta, 18/11/2026, 09:00 (hora local).
 final agoraDosTestes = DateTime(2026, 11, 18, 9);
@@ -27,6 +31,9 @@ Map<String, dynamic> ordemJson(
   DateTime? atualizada,
   int ultimaSequencia = 0,
   bool avisoDeChegada = false,
+  List<String>? fasesComFoto,
+  List<String>? fasesComObservacao,
+  Map<String, dynamic>? debito,
 }) => {
   'ordem': {
     'id': id,
@@ -48,6 +55,9 @@ Map<String, dynamic> ordemJson(
   'servicoVersaoId': 'v1',
   'ultimaSequencia': ultimaSequencia,
   'avisoDeChegada': avisoDeChegada,
+  'fasesComFoto': ?fasesComFoto,
+  'fasesComObservacao': ?fasesComObservacao,
+  'debito': ?debito,
 };
 
 EventoDeCampo eventoDeTeste(String id, {String os = 'a', int sequencia = 1, AcaoDeCampo acao = AcaoDeCampo.iniciar}) =>
@@ -176,6 +186,17 @@ class ApiFalsa extends ApiCampo {
     final etag = r == null ? null : '"${r['roteirizacaoId']}"';
     if (etag != null && etag == conhecida) return (mudou: false, json: null, etag: conhecida);
     return (mudou: true, json: r, etag: etag);
+  }
+
+  /// Impressões de débito recebidas (ADR 0054); [erroNaImpressao] é lançado no lugar do registro.
+  final impressoes = <ImpressaoDeDebito>[];
+  ErroDaApi? erroNaImpressao;
+
+  @override
+  Future<void> registrarImpressao(ImpressaoDeDebito impressao) async {
+    _rede();
+    if (erroNaImpressao case final e?) throw e;
+    impressoes.add(impressao);
   }
 
   /// Avisos de chegada recebidos; [situacaoDoAviso] é a resposta e [erroNoAviso] é lançado no lugar dela.
@@ -366,6 +387,23 @@ class PosicoesFalsas implements FonteDePosicoes {
       _atual?.add(AmostraDePosicao(momento, Posicao(latitude, longitude, precisaoM: precisaoM)));
 
   void falhar(GpsIndisponivel erro) => _atual?.addError(erro);
+}
+
+/// Impressora Bluetooth de mentira: guarda o que recebeu; [falha] simula a impressora desligada.
+class ImpressorasFalsas implements Impressoras {
+  final enviados = <({String endereco, Uint8List bytes})>[];
+  FalhaNaImpressao? falha;
+
+  @override
+  Future<List<({String endereco, String nome})>> pareadas() async => const [
+    (endereco: '00:11:22:33:44:55', nome: 'XXZKJ193401234'),
+  ];
+
+  @override
+  Future<void> imprimir(String endereco, Uint8List bytes) async {
+    if (falha case final f?) throw f;
+    enviados.add((endereco: endereco, bytes: bytes));
+  }
 }
 
 class AparelhoFalso implements Aparelho {

@@ -8,6 +8,8 @@ import '../../autenticacao/cofre.dart';
 import '../api/api_campo.dart';
 import '../modelos/evento.dart';
 import '../modelos/foto.dart';
+import '../../impressao/impressora.dart';
+import '../modelos/debito.dart';
 
 /// Início de jornada feito sem sinal, enviado quando a conexão voltar.
 class InicioPendente {
@@ -85,6 +87,19 @@ abstract interface class ArmazemDoDia {
 
   /// Tira da fila os já respondidos antes de [antesDe] (o histórico do dia fica para a tela da fila).
   Future<void> esquecerRespondidos(DateTime antesDe);
+
+  /// Débito impresso (ADR 0054), no fim da fila de impressões a enviar.
+  Future<void> guardarImpressao(ImpressaoDeDebito impressao);
+
+  /// As mais antigas primeiro.
+  Future<List<ImpressaoDeDebito>> impressoesPendentes();
+
+  /// Registrada no servidor (ou recusada de vez): sai da fila.
+  Future<void> esquecerImpressao(String id);
+
+  /// Impressora térmica escolhida, se houver (fica mesmo depois da jornada).
+  Future<ImpressoraEscolhida?> lerImpressora();
+  Future<void> guardarImpressora(ImpressoraEscolhida? impressora);
 
   /// Posição da jornada no fim da fila de posições (RN-27).
   Future<void> guardarPosicao(AmostraDePosicao amostra);
@@ -295,7 +310,8 @@ class ArmazemSqlCipher implements ArmazemDoDia {
         await t.insert('anexo', {
           'id': f.id,
           'os_id': f.osId,
-          'parametro': f.parametro,
+          // A coluna é obrigatória desde a primeira versão: vazio é a foto de uma fase.
+          'parametro': f.parametro ?? '',
           'caminho': f.caminho,
           'tipo_midia': f.tipoMidia,
           'tamanho': f.tamanho,
@@ -318,7 +334,10 @@ class ArmazemSqlCipher implements ArmazemDoDia {
         FotoDaOs(
           id: l['id'] as String,
           osId: l['os_id'] as String,
-          parametro: l['parametro'] as String,
+          parametro: switch (l['parametro'] as String) {
+            '' => null,
+            final p => p,
+          },
           caminho: l['caminho'] as String,
           tipoMidia: l['tipo_midia'] as String,
           tamanho: l['tamanho'] as int,
@@ -411,6 +430,42 @@ class ArmazemSqlCipher implements ArmazemDoDia {
   }
 
   @override
+  Future<void> guardarImpressao(ImpressaoDeDebito impressao) async {
+    final itens = await impressoesPendentes();
+    await _escrever('impressoes', {
+      'itens': [for (final i in itens) i.paraJson(), impressao.paraJson()],
+    });
+  }
+
+  @override
+  Future<List<ImpressaoDeDebito>> impressoesPendentes() async => [
+    for (final i in ((await _ler('impressoes'))?['itens'] as List?) ?? const [])
+      ImpressaoDeDebito.deJson(i as Map<String, dynamic>),
+  ];
+
+  @override
+  Future<void> esquecerImpressao(String id) async {
+    final itens = (await impressoesPendentes()).where((i) => i.id != id).toList();
+    await _escrever(
+      'impressoes',
+      itens.isEmpty
+          ? null
+          : {
+              'itens': [for (final i in itens) i.paraJson()],
+            },
+    );
+  }
+
+  @override
+  Future<ImpressoraEscolhida?> lerImpressora() async {
+    final v = await _ler('impressora');
+    return v == null ? null : ImpressoraEscolhida.deJson(v);
+  }
+
+  @override
+  Future<void> guardarImpressora(ImpressoraEscolhida? impressora) => _escrever('impressora', impressora?.paraJson());
+
+  @override
   Future<void> guardarPosicao(AmostraDePosicao amostra) async {
     await (await _abrir()).insert('posicao', {
       'momento': amostra.momento.toUtc().toIso8601String(),
@@ -475,6 +530,8 @@ class ArmazemEmMemoria implements ArmazemDoDia {
   final List<EventoNaFila> fila = [];
   final List<FotoDaOs> anexos = [];
   final List<PosicaoNaFila> filaDePosicoes = [];
+  final List<ImpressaoDeDebito> filaDeImpressoes = [];
+  ImpressoraEscolhida? impressora;
   var _ordemDaPosicao = 0;
 
   @override
@@ -587,6 +644,21 @@ class ArmazemEmMemoria implements ArmazemDoDia {
   @override
   Future<void> esquecerRespondidos(DateTime antesDe) async =>
       fila.removeWhere((e) => e.situacao.recebido && (e.respondidoEm?.isBefore(antesDe) ?? false));
+
+  @override
+  Future<void> guardarImpressao(ImpressaoDeDebito impressao) async => filaDeImpressoes.add(impressao);
+
+  @override
+  Future<List<ImpressaoDeDebito>> impressoesPendentes() async => List.of(filaDeImpressoes);
+
+  @override
+  Future<void> esquecerImpressao(String id) async => filaDeImpressoes.removeWhere((i) => i.id == id);
+
+  @override
+  Future<ImpressoraEscolhida?> lerImpressora() async => impressora;
+
+  @override
+  Future<void> guardarImpressora(ImpressoraEscolhida? impressora) async => this.impressora = impressora;
 
   @override
   Future<void> guardarPosicao(AmostraDePosicao amostra) async =>

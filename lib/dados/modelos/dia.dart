@@ -2,6 +2,9 @@
 /// armazenamento local e para aplicar as diferenças do pacote (10.9.2).
 library;
 
+import 'evento.dart';
+import 'debito.dart';
+
 enum StatusOrdem {
   planejada('PLANEJADA'),
   programada('PROGRAMADA'),
@@ -95,6 +98,9 @@ class OrdemDoDia {
     this.ultimaSequencia = 0,
     this.avisoDeChegada = false,
     this.avisadoEm,
+    this.fasesComFoto = const {},
+    this.fasesComObservacao = const {},
+    this.debito,
   });
 
   factory OrdemDoDia.deJson(Map<String, dynamic> j) => OrdemDoDia(
@@ -103,6 +109,11 @@ class OrdemDoDia {
     ultimaSequencia: (j['ultimaSequencia'] as num?)?.toInt() ?? 0,
     avisoDeChegada: j['avisoDeChegada'] as bool? ?? false,
     avisadoEm: j['avisadoEm'] == null ? null : DateTime.parse(j['avisadoEm'] as String),
+    // Servidor anterior à ADR 0053 não manda: nenhuma fase exige foto.
+    fasesComFoto: {for (final f in (j['fasesComFoto'] as List?) ?? const []) AcaoDeCampo.de(f as String)},
+    fasesComObservacao: {for (final f in (j['fasesComObservacao'] as List?) ?? const []) AcaoDeCampo.de(f as String)},
+    // ADR 0054: servidor anterior não manda; sem dados_pessoais:ler também não.
+    debito: j['debito'] == null ? null : DebitoDoImovel.deJson(j['debito'] as Map<String, dynamic>),
   );
 
   final Map<String, dynamic> json;
@@ -117,6 +128,19 @@ class OrdemDoDia {
   /// Último evento do campo que o servidor já processou nesta OS.
   final int ultimaSequencia;
 
+  /// ADR 0053: ações em que o serviço exige foto (iniciar, paralisar, retomar, devolver).
+  final Set<AcaoDeCampo> fasesComFoto;
+
+  bool exigeFoto(AcaoDeCampo acao) => fasesComFoto.contains(acao);
+
+  /// ADR 0053: ações em que o serviço exige observação.
+  final Set<AcaoDeCampo> fasesComObservacao;
+
+  bool exigeObservacao(AcaoDeCampo acao) => fasesComObservacao.contains(acao);
+
+  /// ADR 0054: débito do imóvel cortado para imprimir, se houver.
+  final DebitoDoImovel? debito;
+
   /// A mesma OS com a situação que o celular já registrou e o servidor ainda não mostrou.
   OrdemDoDia comSequencia(int? sequencia) => _com({...json, 'sequenciaRota': sequencia});
 
@@ -124,12 +148,17 @@ class OrdemDoDia {
 
   OrdemDoDia comAviso(DateTime avisado) => _com(json, avisado: avisado);
 
-  OrdemDoDia _com(Map<String, dynamic> novo, {DateTime? avisado}) => OrdemDoDia(
+  OrdemDoDia comImpressao(DateTime impresso) => _com(json, debito: debito?.comImpressao(impresso));
+
+  OrdemDoDia _com(Map<String, dynamic> novo, {DateTime? avisado, DebitoDoImovel? debito}) => OrdemDoDia(
     novo,
     servicoVersaoId: servicoVersaoId,
     ultimaSequencia: ultimaSequencia,
     avisoDeChegada: avisoDeChegada,
     avisadoEm: avisado ?? avisadoEm,
+    fasesComFoto: fasesComFoto,
+    fasesComObservacao: fasesComObservacao,
+    debito: debito ?? this.debito,
   );
 
   String get id => json['id'] as String;
@@ -229,6 +258,11 @@ class PacoteDoDia {
   PacoteDoDia comAvisos(Map<String, DateTime> avisos) => avisos.isEmpty
       ? this
       : PacoteDoDia._(json, [for (final o in ordens) avisos[o.id] == null ? o : o.comAviso(avisos[o.id]!)]);
+
+  /// Débitos impressos no celular que o pacote ainda não traz (ADR 0054).
+  PacoteDoDia comImpressoes(Map<String, DateTime> impressoes) => impressoes.isEmpty
+      ? this
+      : PacoteDoDia._(json, [for (final o in ordens) impressoes[o.id] == null ? o : o.comImpressao(impressoes[o.id]!)]);
 
   /// O pacote na ordem de [ids] (a rota confirmada pelo agente enquanto a nova espera confirmação, ADR 0050): elas
   /// recebem a posição 1, 2, …; as demais perdem a posição e vão para o fim, por prioridade e prazo.

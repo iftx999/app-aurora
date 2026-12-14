@@ -16,6 +16,12 @@ import '../dados/modelos/evento.dart';
 import '../dados/modelos/foto.dart';
 import '../dados/modelos/rota.dart';
 import '../sincronizacao/controle_da_fila.dart';
+import '../dados/modelos/debito.dart';
+import '../impressao/comprovante_de_debito.dart';
+import '../impressao/conteudo.dart';
+import '../impressao/escpos.dart';
+import '../impressao/impressora.dart';
+import '../impressao/zpl.dart';
 
 /// O dia no celular: equipes, pacote baixado e jornada (J8; 10.9.2).
 class EstadoDoDia {
@@ -158,6 +164,9 @@ class ControleDoDia extends Notifier<EstadoDoDia> {
 
   /// Avisos de chegada feitos nesta sessão (o pacote só traz quando a OS muda).
   final _avisosDeChegada = <String, DateTime>{};
+
+  /// Débitos impressos nesta sessão (ADR 0054), até o pacote trazer.
+  final _impressoes = <String, DateTime>{};
 
   /// ETag da última rota do servidor que o celular tem (a valendo ou a que espera confirmação).
   String? _etagDaRota;
@@ -415,6 +424,8 @@ class ControleDoDia extends Notifier<EstadoDoDia> {
             valores: valores,
             posicao: posicao?.paraJson().cast<String, dynamic>(),
             versaoPacote: _doServidor?.versao,
+            // No encerramento, as fotos vão nos valores dos parâmetros.
+            fotos: acao == AcaoDeCampo.encerrar ? const [] : [for (final f in fotos) f.id],
           ),
           fotos: fotos,
         );
@@ -490,6 +501,47 @@ class ControleDoDia extends Notifier<EstadoDoDia> {
     }
   }
 
+  /// ADR 0054: imprime o débito do imóvel na impressora escolhida (sem precisar de sinal) e põe o registro da
+  /// impressão na fila. Devolve a mensagem de erro para a tela, ou nulo se imprimiu.
+  Future<String?> imprimirDebito(String osId) async {
+    final ordem = state.pacote?.ordens.where((o) => o.id == osId).firstOrNull;
+    final debito = ordem?.debito;
+    if (ordem == null || debito == null || debito.faturas.isEmpty) return 'Esta OS não tem débito para imprimir.';
+    final impressora = await _armazem.lerImpressora();
+    if (impressora == null) return 'Escolha a impressora antes de imprimir.';
+    final agora = _agora();
+    final blocos = comprovanteDeDebito(
+      debito: debito,
+      endereco: ordem.endereco,
+      numeroDaOs: ordem.numero,
+      impressoEm: agora,
+    );
+    final bytes = switch (impressora.linguagem) {
+      Linguagem.zpl => paraZpl(blocos, impressora.papel),
+      Linguagem.escpos => paraEscpos(blocos, impressora.papel),
+    };
+    try {
+      await ref.read(impressorasProvider).imprimir(impressora.endereco, bytes);
+    } on FalhaNaImpressao catch (e) {
+      return e.mensagem;
+    }
+    await ref
+        .read(filaProvider.notifier)
+        .sincronizador
+        .registrarImpressao(
+          ImpressaoDeDebito(
+            id: const Uuid().v4(),
+            osId: osId,
+            total: debito.total,
+            faturas: debito.faturas.length,
+            ocorridoEm: agora,
+          ),
+        );
+    _impressoes[osId] = agora;
+    await _mostrar();
+    return null;
+  }
+
   /// O agente viu o alerta da emergencial na tela.
   void dispensarEmergencias() => state = state.copiar(emergenciasNovas: const []);
 
@@ -553,7 +605,7 @@ class ControleDoDia extends Notifier<EstadoDoDia> {
                   (e.respondidoEm?.isAfter(baixado) ?? true)),
         )
         .map((e) => (osId: e.evento.osId, destino: e.evento.acao.destino));
-    final comAcoes = pacote.comAcoes(acoes).comAvisos(_avisosDeChegada);
+    final comAcoes = pacote.comAcoes(acoes).comAvisos(_avisosDeChegada).comImpressoes(_impressoes);
     // Nova ordem ainda não confirmada: a lista segue a rota que vale no celular.
     final valendo = state.rota;
     state = state.copiar(

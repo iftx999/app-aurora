@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/dependencias.dart';
 import '../../app/modo_luva.dart';
 import '../../app/tema_do_dia.dart';
+import '../impressora/impressora_tela.dart';
 
 /// Menu das telas do dia: ações da tela (como encerrar a jornada), tema, bloquear e sair.
 class MenuDaConta extends ConsumerWidget {
@@ -20,6 +21,10 @@ class MenuDaConta extends ConsumerWidget {
       onSelected: (acao) => acao(),
       itemBuilder: (_) => [
         for (final MapEntry(:key, :value) in acoes.entries) PopupMenuItem(value: value, child: Text(key)),
+        PopupMenuItem(
+          value: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ImpressoraTela())),
+          child: const Text('Impressora'),
+        ),
         PopupMenuItem(value: () => escolherTema(context, ref), child: const Text('Tema da tela')),
         CheckedPopupMenuItem(
           value: () => ref.read(modoLuvaProvider.notifier).definir(!ref.read(modoLuvaProvider)),

@@ -3,6 +3,7 @@ import '../modelos/evento.dart';
 import '../modelos/foto.dart';
 import 'erros.dart';
 import 'cliente_api.dart';
+import '../modelos/debito.dart';
 
 /// Modelo, sistema e versão do app, enviados no cadastro do celular (J13).
 class InfoDoAparelho {
@@ -114,6 +115,15 @@ class ApiCampo {
     };
   }
 
+  /// Débito impresso (ADR 0054); repetir o mesmo id devolve o mesmo registro.
+  Future<void> registrarImpressao(ImpressaoDeDebito impressao) =>
+      _cliente.postSemResposta('/api/v1/campo/ordens/${impressao.osId}/impressoes-de-debito', {
+        'id': impressao.id,
+        'total': impressao.total,
+        'faturas': impressao.faturas,
+        'ocorridoEm': impressao.ocorridoEm.toUtc().toIso8601String(),
+      });
+
   /// "Estou chegando" (ADR 0052): SMS ao morador. Devolve a situação: ENVIADO, REGISTRADO (sem provedor de SMS na
   /// empresa) ou FALHOU (tentar de novo, com outro [id]).
   Future<String> avisarChegada(
@@ -151,7 +161,7 @@ class ApiCampo {
     await _cliente.putBytes(
       '/api/v1/campo/anexos/${foto.id}',
       bytes,
-      parametros: {'os': foto.osId, 'parametro': foto.parametro},
+      parametros: {'os': foto.osId, 'parametro': ?foto.parametro},
       cabecalhos: {
         'Content-Type': foto.tipoMidia,
         'Content-Range': 'bytes $inicio-${inicio + bytes.length - 1}/${foto.tamanho}',
