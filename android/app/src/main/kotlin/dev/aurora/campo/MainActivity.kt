@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.content.Intent
 import android.content.RestrictionsManager
@@ -13,6 +15,7 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -27,6 +30,19 @@ class MainActivity : FlutterFragmentActivity() {
     // Bateria e permissão de notificação sem plugin (o battery_plus traz dependências MPL para o Linux).
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // ADR 0054: impressora térmica Bluetooth (Zebra em ZPL, Bixolon em ESC/POS) pelo perfil serial, sem plugin.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.aurora.campo/impressora")
+            .setMethodCallHandler { chamada, resposta ->
+                when (chamada.method) {
+                    "pareadas" -> pareadas(resposta)
+                    "imprimir" -> imprimir(
+                        chamada.argument<String>("endereco") ?: "",
+                        chamada.argument<ByteArray>("bytes") ?: ByteArray(0),
+                        resposta,
+                    )
+                    else -> resposta.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.aurora.campo/aparelho")
             .setMethodCallHandler { chamada, resposta ->
                 when (chamada.method) {
@@ -96,6 +112,63 @@ class MainActivity : FlutterFragmentActivity() {
             }
     }
 
+    /** Android 12+: "Dispositivos próximos". Sem ela, pede e devolve erro (o agente toca de novo). */
+    private fun semPermissaoDeBluetooth(resposta: MethodChannel.Result): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        ) return false
+        requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 7302)
+        resposta.error("SEM_PERMISSAO", "Permissão de Bluetooth negada", null)
+        return true
+    }
+
+    private fun adaptador() = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
+
+    @Suppress("MissingPermission")
+    private fun pareadas(resposta: MethodChannel.Result) {
+        if (semPermissaoDeBluetooth(resposta)) return
+        val adaptador = adaptador() ?: return resposta.error("SEM_BLUETOOTH", null, null)
+        if (!adaptador.isEnabled) return resposta.error("BLUETOOTH_DESLIGADO", null, null)
+        resposta.success(adaptador.bondedDevices.map { mapOf("endereco" to it.address, "nome" to it.name) })
+    }
+
+    /** Conecta, envia em partes e espera a impressora esvaziar o buffer antes de fechar (as Zebra perdem o fim). */
+    @Suppress("MissingPermission")
+    private fun imprimir(endereco: String, bytes: ByteArray, resposta: MethodChannel.Result) {
+        if (semPermissaoDeBluetooth(resposta)) return
+        val adaptador = adaptador() ?: return resposta.error("SEM_BLUETOOTH", null, null)
+        if (!adaptador.isEnabled) return resposta.error("BLUETOOTH_DESLIGADO", null, null)
+        Thread {
+            var socket: BluetoothSocket? = null
+            try {
+                adaptador.cancelDiscovery()
+                val dispositivo = adaptador.getRemoteDevice(endereco)
+                val seguro = dispositivo.createRfcommSocketToServiceRecord(SPP)
+                socket = try {
+                    seguro.also { it.connect() }
+                } catch (erro: Exception) {
+                    // Algumas impressoras pareadas sem PIN só aceitam a conexão sem criptografia do canal.
+                    try { seguro.close() } catch (_: Exception) {}
+                    dispositivo.createInsecureRfcommSocketToServiceRecord(SPP).also { it.connect() }
+                }
+                val saida = socket!!.outputStream
+                var inicio = 0
+                while (inicio < bytes.size) {
+                    val fim = minOf(inicio + PARTE, bytes.size)
+                    saida.write(bytes, inicio, fim - inicio)
+                    saida.flush()
+                    inicio = fim
+                }
+                Thread.sleep(minOf(6000L, 800L + bytes.size / 15))
+                runOnUiThread { resposta.success(null) }
+            } catch (erro: Exception) {
+                runOnUiThread { resposta.error("NAO_CONECTOU", erro.message, null) }
+            } finally {
+                try { socket?.close() } catch (_: Exception) {}
+            }
+        }.start()
+    }
+
     private fun avisar(id: Int, titulo: String, texto: String, emergencial: Boolean) {
         val gerenciador = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (!gerenciador.areNotificationsEnabled()) return
@@ -155,6 +228,9 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private companion object {
+        /** Perfil serial (SPP) das impressoras térmicas Bluetooth. */
+        val SPP: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+        const val PARTE = 512
         const val CANAL_DA_ROTA = "rota"
         const val CANAL_EMERGENCIAL = "emergencial"
         const val KEYSTORE = "AndroidKeyStore"

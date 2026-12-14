@@ -13,6 +13,7 @@ import '../comum/navegar.dart';
 import 'encerrar_tela.dart';
 import 'fase_da_os_tela.dart';
 import 'motivo_tela.dart';
+import 'debito_tela.dart';
 
 void abrirOrdem(BuildContext context, OrdemDoDia ordem) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => OrdemTela(osId: ordem.id)));
@@ -81,6 +82,18 @@ class OrdemTela extends ConsumerWidget {
           campo('Previsto', '${_numero(ordem.quantidadePrevista)} ${ordem.unidadeMedida}'),
           if (ordem.instrucoes case final i? when i.trim().isNotEmpty) campo('Instruções', i),
           _Registro(osId: osId),
+          if (ordem.debito case final d? when d.faturas.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () =>
+                  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DebitoTela(osId: osId))),
+              icon: const Icon(Icons.receipt_long_rounded),
+              label: Text(
+                'Débito: ${d.faturas.length} ${d.faturas.length == 1 ? 'fatura' : 'faturas'}'
+                '${d.impressoEm == null ? '' : ' · impresso'}',
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           ..._acoes(context, ref, pacote, ordem),
           if (ordem.status == StatusOrdem.programada && ordem.avisoDeChegada) ...[

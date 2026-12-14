@@ -16,6 +16,7 @@ import '../dados/local/cifra_de_fotos.dart';
 import '../dados/local/armazem_do_dia.dart';
 import '../dados/localizacao.dart';
 import '../nucleo/configuracao.dart';
+import '../impressao/impressora.dart';
 
 /// Peças do app; os testes trocam por versões falsas com `overrides`.
 final configuracaoProvider = Provider<Configuracao>((ref) => Configuracao.doAmbiente());
@@ -28,6 +29,7 @@ final localizacaoProvider = Provider<Localizacao>((ref) => LocalizacaoDoAparelho
 final fonteDePosicoesProvider = Provider<FonteDePosicoes>((ref) => PosicoesDoAparelho());
 final aparelhoProvider = Provider<Aparelho>((ref) => AparelhoAndroid());
 final relogioProvider = Provider<DateTime Function()>((ref) => DateTime.now);
+final impressorasProvider = Provider<Impressoras>((ref) => const Impressoras());
 final biometriaProvider = Provider<Biometria>((ref) => BiometriaDoAparelho());
 final infoDoAparelhoProvider = Provider<Future<InfoDoAparelho> Function()>((ref) => () async {
   final android = await DeviceInfoPlugin().androidInfo;

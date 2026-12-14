@@ -6,6 +6,7 @@ import '../dados/local/arquivos_de_foto.dart';
 import '../dados/local/armazem_do_dia.dart';
 import '../dados/modelos/evento.dart';
 import '../dados/modelos/foto.dart';
+import '../dados/modelos/debito.dart';
 
 /// Como está a fila (J10: "x ações pendentes · último envio hh:mm").
 class EstadoDaFila {
@@ -177,6 +178,12 @@ class Sincronizador {
     unawaited(enviar());
   }
 
+  /// Débito impresso (ADR 0054): guarda na fila e tenta enviar logo (sem esperar o envio).
+  Future<void> registrarImpressao(ImpressaoDeDebito impressao) async {
+    await armazem.guardarImpressao(impressao);
+    unawaited(enviar());
+  }
+
   /// Guarda a leitura do GPS da jornada; com algumas acumuladas, envia (se não estiver esperando o sinal voltar).
   Future<void> registrarPosicao(AmostraDePosicao amostra) async {
     await armazem.guardarPosicao(amostra);
@@ -226,6 +233,8 @@ class Sincronizador {
         revogado = revogado || r;
         _mudar(_com(ultimoEnvio: _agora(), falhasSeguidas: 0));
       }
+      // Impressões de débito (ADR 0054): o servidor aceita mesmo de celular revogado.
+      if (!_parado) await _enviarImpressoes();
       // Fotos depois dos eventos (10.9.3); celular revogado não envia mais nada além dos eventos.
       if (!_parado && !revogado && await _enviarFotos()) {
         _mudar(_com(ultimoEnvio: _agora(), falhasSeguidas: 0));
@@ -330,6 +339,19 @@ class Sincronizador {
       await armazem.esquecerFoto(atual.id);
     }
     return chegou;
+  }
+
+  /// Envia as impressões de débito, uma a uma. Recusa definitiva (400, 404, 422) sai da fila: reenviar não adianta.
+  Future<void> _enviarImpressoes() async {
+    for (final i in await armazem.impressoesPendentes()) {
+      if (_parado) return;
+      try {
+        await api.registrarImpressao(i);
+      } on ErroDaApi catch (e) {
+        if (!const {400, 404, 422}.contains(e.status)) rethrow;
+      }
+      await armazem.esquecerImpressao(i.id);
+    }
   }
 
   /// Envia as posições em lotes; qualquer resposta do servidor tira o lote do celular (gravadas ou fora da jornada).
